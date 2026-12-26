@@ -1,172 +1,85 @@
 # AI Judge
 
-AI Judgeは、アップロードした画像が「実写画像」か「AI生成画像」かを判定するWebアプリケーションです。
+実写とAI生成画像を分類し、判定に強く影響した領域を元画像に重ねて確認できるWebアプリです。PyTorchで学習したResNet50をFastAPIから呼び出し、画像と判定履歴をローカルで管理します。
 
-PyTorchで学習したResNet50モデルをFastAPIから呼び出し、判定結果・信頼度・Grad-CAMによる注目領域をブラウザ上に表示します。判定履歴はSQLiteに保存し、過去の判定結果を検索・再表示できるようにしています。
+[起動方法](#起動方法) · [推論とGrad-CAM](backend/model_service.py) · [学習コード](model/baseline/ResNet50.py) · [20エポック分の記録](docs/training-history.csv)
 
-## 主な機能
+## 判定例
 
-- 画像アップロードによる実写 / AI生成画像の2クラス分類
-- 判定結果、信頼度、fake / real確率の表示
-- Grad-CAMによるヒートマップ表示
-- Grad-CAMの反応が強い領域をもとにした簡易説明コメント
-- SQLiteによる判定履歴の保存
-- 元画像とGrad-CAM画像の保存
-- 同じファイル名の画像は再保存・再判定せず、保存済み結果を再利用
-- 履歴ページで画像名検索、実写 / AI生成フィルター、ページ切り替え
-- 履歴カードをクリックして、過去の判定結果をトップ画面に再表示
+| 入力したAI生成画像 | 同梱モデルのGrad-CAM |
+| :---: | :---: |
+| ![海辺の石垣で日向ぼっこする茶トラ猫](docs/coast-cat.jpg) | ![判定時の反応を重ねた画像。右中央付近で反応が強い](docs/coast-cat-gradcam.jpg) |
 
-## 使用技術
+**この画像はAIで生成しましたが、モデルは「実写」と判定しました。** 画面に表示される信頼度は99.93%でした。この値は2クラスに対するモデルの出力をsoftmaxで変換したスコアで、実際に正解する確率を保証するものではありません。
 
-| 領域 | 技術 |
-| --- | --- |
-| Backend | Python, FastAPI |
-| AI / ML | PyTorch, torchvision, ResNet50, Grad-CAM |
-| Image | Pillow, NumPy |
-| Database | SQLite |
-| Frontend | HTML, CSS, JavaScript |
+Grad-CAMでは右中央付近に反応が見られます。ヒートマップから分かるのは予測に影響した領域までで、誤判定の原因や画像の出所は特定できません。[検証用の画像](docs/coast-cat.jpg)を使って同じ操作を試せます。
 
-## アプリ構成
+<details>
+<summary>この判定例の条件と再現方法</summary>
 
-```text
-AI_judge/
-  app.py                         # FastAPIのルーティング
-  backend/
-    config.py                    # パス設定
-    database.py                  # SQLite操作
-    explanation_service.py       # Grad-CAM説明文生成
-    model_service.py             # モデル推論とGrad-CAM生成
-    storage.py                   # 画像保存とdata URL変換
-  frontend/
-    templates/
-      index.html                 # 判定画面
-      history.html               # 履歴画面
-    static/
-      css/style.css              # 画面デザイン
-      javascript/script.js       # 判定画面の操作
-      javascript/history.js      # 履歴画面の操作
-  model/
-    baseline/ResNet50.py         # ResNet50の学習コード
-  output/
-    resnet50_real_fake.pth       # アプリで使用する学習済みモデル
-  data/
-    ai_judge.sqlite3             # 判定履歴DB
-    uploads/                     # 保存した元画像
-    heatmaps/                    # 保存したGrad-CAM画像
+OpenAIの画像生成ツールで作成した画像をJPEGに変換し、同梱のモデルに入力しました。生成時のプロンプトは以下のとおりです。
+
+> 検証用のAI生成画像として、沖縄の海辺の低い石垣で日向ぼっこをする一匹の茶トラ猫を、自然な昼の光で撮影したようなリアルな横長写真。奥には鮮やかな青緑の海。猫の全身とひげの質感がわかる構図。人物・文字・ロゴ・透かしは入れない。
+
+同じ画像を取得するには、リポジトリに含まれる `docs/coast-cat.jpg` を使用してください。アプリ起動後、リポジトリのルートから別のターミナルで次のコマンドを実行すると、画像を送信して予測とキャッシュの使用有無を確認できます。
+
+```bash
+curl -fsS -F 'image=@docs/coast-cat.jpg' http://127.0.0.1:8000/api/predictions \
+  | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["class_name"], round(d["confidence"] * 100, 2), d["from_cache"])'
 ```
+
+CPUで初めてこのファイルを送信したときの出力は `real 99.93 False` でした。数値は実行環境によってわずかに変わる場合があります。ここに掲載したヒートマップはAPIから返された画像をJPEGに変換したものです。
+
+</details>
 
 ## 起動方法
 
-仮想環境を有効化します。
+Python 3.13で動作を確認しました。学習済みの[重み](output/resnet50_real_fake.pth)（約90 MiB）を同梱しているため、アプリを試す際に再学習は不要です。以下はmacOS / Linux向けです。
 
 ```bash
+git clone https://github.com/Riku0370/AI_judge.git
+cd AI_judge
+python3.13 -m venv .venv
 source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn app:app
 ```
 
-必要なライブラリが入っていない場合はインストールします。
+1. [判定画面](http://127.0.0.1:8000/)を開き、画像を選んで「判定する」を押します。
+2. 判定クラス、信頼度、説明文を読み、元画像とヒートマップを比較します。
+3. [履歴画面](http://127.0.0.1:8000/history)でファイル名を検索するか、実写・AI生成の分類で絞り込みます。カードを選ぶと過去の結果を再表示できます。
 
-```bash
-pip install fastapi uvicorn python-multipart torch torchvision pillow numpy
-```
+元画像とヒートマップは `data/uploads/` と `data/heatmaps/` に、判定結果と画像のパスは `data/ai_judge.sqlite3` に保存されます。これらはGitの管理対象外です。
 
-FastAPIサーバーを起動します。
+> **同名ファイルに注意**　現在はファイル名をキーに結果を再利用します。別の画像を同じ名前で送ると過去の結果が返るため、比較時には異なるファイル名を使用してください。
 
-```bash
-uvicorn app:app --reload
-```
+## 学習と評価
 
-ブラウザで以下を開きます。
+ImageNetで事前学習されたResNet50の最終層を2クラス用に置き換え、Adamで全結合層を学習しました。画像は224 × 224に変換し、ImageNetの平均と標準偏差で正規化します。[データの読み込みと前処理](model/baseline/dataset.py)では学習時のみランダムな左右反転を加えています。
 
-```text
-http://127.0.0.1:8000/
-```
+| エポック | 学習正解率 | 検証正解率 | 検証損失 |
+| ---: | ---: | ---: | ---: |
+| 1 | 77.36% | 81.53% | 0.4320 |
+| **18（採用）** | **91.10%** | **88.37%** | **0.2878** |
+| 20（最終） | 90.90% | 87.37% | 0.2928 |
 
-履歴画面は以下です。
+検証正解率が最大だった18エポック目のモデルをアプリに採用しています。上の数値は[学習ログ](docs/training-history.csv)から集計しました。独立したテストデータでの最終評価は未実施です。次の検証では、生成モデルや圧縮条件ごとに誤分類を集計し、どの条件で実写と判定しやすいかを調べたいと考えています。
 
-```text
-http://127.0.0.1:8000/history
-```
+## 実装を読む
 
-## モデル
-
-| 項目 | 内容 |
+| 処理 | コードと設計 |
 | --- | --- |
-| モデル | ResNet50 |
-| タスク | real / fake の2クラス分類 |
-| 入力サイズ | 224 x 224 |
-| 前処理 | Resize, ToTensor, ImageNet標準のNormalize |
-| 可視化 | Grad-CAM |
-| Grad-CAM対象層 | ResNet50の`layer4`最終ブロック |
+| 画像の受付 | [app.py](app.py) の `POST /api/predictions` がEXIFの向きを反映し、RGB画像を推論処理に渡します。 |
+| 推論と可視化 | [model_service.py](backend/model_service.py) がResNet50の `layer4` 最終ブロックから特徴量と勾配を取得し、予測クラスのヒートマップを生成します。AppleのMPSが使える環境ではMPS、それ以外ではCPUを使います。 |
+| 説明文 | [explanation_service.py](backend/explanation_service.py) がマップを縦横3区画ずつに分け、平均反応が最大の領域を文章で示します。 |
+| 保存・検索 | [storage.py](backend/storage.py) と [database.py](backend/database.py) で画像のファイル保存とSQLiteの検索処理を分離しています。 |
+| 画面 | [判定画面](frontend/static/javascript/script.js) と [履歴画面](frontend/static/javascript/history.js) をHTML・CSS・JavaScriptで構成しています。 |
 
-学習済みモデルは`output/resnet50_real_fake.pth`に配置します。アプリ起動時にこのモデルを読み込み、画像アップロード時に推論を行います。
+<details>
+<summary>学習を試す場合</summary>
 
-## 性能
+学習画像は同梱していません。手元のデータを `archive/rvf10k/{train,valid}/{real,fake}/` に分けて配置し、ルートで `python model/baseline/ResNet50.py` を実行します。初回は事前学習済みの重みを取得するためネットワーク接続が必要です。
 
-学習ログとして保存していた`output/loss.csv`上では、20 epoch学習した結果、検証データに対して以下の性能でした。
+現在のスクリプトは `output/test.csv` と `output/test.pth` に出力します。同名ファイルは上書きされるため、既存の結果が必要な場合は退避してください。アプリは引き続き `output/resnet50_real_fake.pth` を読み込みます。
 
-| 指標 | 値 |
-| --- | --- |
-| 最高Valid Accuracy | 88.37% |
-| 最高Valid Accuracyのepoch | 18 |
-| epoch 18のValid Loss | 0.2878 |
-| 最終epochのTrain Accuracy | 90.90% |
-| 最終epochのValid Accuracy | 87.37% |
-| 最終epochのValid Loss | 0.2928 |
-
-現時点では、独立したテストデータでの最終評価までは実施していません。そのため、README上では「検証データ上の性能」として扱っています。
-
-## 画面
-
-### 判定画面
-
-画像を選択して判定すると、判定結果、信頼度、説明コメント、元画像、Grad-CAMヒートマップを表示します。
-
-同じファイル名の画像がすでに保存されている場合は、再度モデル推論を行わず、DBに保存済みの結果を表示します。
-
-### 履歴画面
-
-保存済みの判定履歴を6件ずつ表示します。画像名検索、実写 / AI生成フィルター、ページ切り替えに対応しています。
-
-履歴カードをクリックすると、トップ画面に戻り、その画像の過去の判定結果とGrad-CAMを再表示します。
-
-## データ保存
-
-画像ファイル自体はSQLiteに直接保存せず、ファイルとして保存したうえでDBには保存先パスを記録します。
-
-```text
-data/
-  ai_judge.sqlite3
-  uploads/
-  heatmaps/
-```
-
-`predictions`テーブルでは、画像名、判定結果、信頼度、fake / real確率、元画像パス、ヒートマップ画像パス、説明文、判定日時を管理しています。
-
-また、`original_filename`を一意に扱うことで、同じファイル名の画像が再アップロードされた場合に、既存の判定結果を再利用できるようにしています。
-
-## 工夫した点
-
-判定結果だけを表示するのではなく、Grad-CAMを使ってモデルが画像のどこに反応したかを可視化しました。これにより、利用者が「なぜその判定になったのか」を確認しやすくしています。
-
-また、履歴機能を追加し、一度判定した画像を検索・再表示できるようにしました。画像保存とDB保存を分けることで、DBには軽い情報だけを残し、画像はファイルとして管理しています。
-
-## 現在の制限
-
-- Grad-CAMは「モデルが注目した領域」を示すものであり、AI生成画像の根拠を断定するものではありません。
-- 現在の説明コメントは、Grad-CAMを3x3領域に分割して最も反応が強い場所を文章化する簡易版です。
-- 顔、目、背景などの具体的な物体名や部位名までは判定していません。
-- 独立したテストデータでの評価は未実施です。
-- 現在はローカル実行を前提としており、デプロイ対応は今後の改善項目です。
-
-## 今後の改善
-
-- 物体検出や顔検出を組み合わせ、注目領域をより具体的に説明する
-- ResNet50以外のモデルとの比較機能を追加する
-- Data AugmentationやFine-tuningによる精度改善
-- 判定結果の集計ダッシュボードを追加する
-- Docker化やクラウドデプロイに対応する
-- ファイル名だけでなく、画像ハッシュを使った重複判定に変更する
-
-## 提出時の注意
-
-`data/`は判定履歴や保存画像が増えるため、Git管理から外しています。アプリ実行に必要な学習済みモデル`output/resnet50_real_fake.pth`は、コード提出時に一緒に含める想定です。
+</details>
